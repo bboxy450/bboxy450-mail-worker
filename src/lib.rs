@@ -1,6 +1,7 @@
 // bboxy450-mail-worker · Credit reuse: https://github.com/bboxy450/bboxy450-mail-worker/blob/main/ATTRIBUTION.md
+#[cfg(not(target_arch = "wasm32"))]
+pub mod client;
 mod fetch;
-mod tls;
 
 use imap_codec::{
     CommandCodec,
@@ -70,7 +71,7 @@ fn flags(bits: u32) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
-#[derive(Default, PartialEq)]
+#[derive(Default, PartialEq, serde::Serialize, serde::Deserialize)]
 enum State {
     #[default]
     Login,
@@ -79,7 +80,7 @@ enum State {
     Closed,
 }
 #[wasm_bindgen]
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Session {
     state: State,
     readonly: bool,
@@ -90,6 +91,12 @@ impl Session {
     #[wasm_bindgen(constructor)]
     pub fn new() -> Self {
         Self::default()
+    }
+    pub fn checkpoint(&self) -> String {
+        serde_json::to_string(self).unwrap()
+    }
+    pub fn resume(checkpoint: &str) -> Result<Session, JsError> {
+        Ok(serde_json::from_str(checkpoint)?)
     }
     pub fn closed(&self) -> bool {
         self.state == State::Closed
@@ -399,4 +406,51 @@ mod tests {
         }
         assert!(!glob(b"*sent*", b"INBOX"));
     }
+}
+
+#[wasm_bindgen]
+pub fn summary(raw: &[u8]) -> String {
+    let m = mail_parser::MessageParser::default().parse(raw);
+    let field = |name| {
+        m.as_ref()
+            .and_then(|m| m.header_raw(name))
+            .unwrap_or("")
+            .trim()
+            .chars()
+            .take(512)
+            .collect::<String>()
+    };
+    serde_json::json!({"from":field("From"),"subject":field("Subject"),"message_id":field("Message-ID")}).to_string()
+}
+#[wasm_bindgen]
+pub fn valid_sender(raw: &[u8], expected: &str) -> bool {
+    use mail_parser::{HeaderName, MessageParser};
+    let Some(m) = MessageParser::default().parse(raw) else {
+        return false;
+    };
+    let headers = &m.parts[0].headers;
+    if headers
+        .iter()
+        .filter(|h| h.name == HeaderName::From)
+        .count()
+        != 1
+        || headers.iter().any(|h| {
+            matches!(
+                h.name,
+                HeaderName::Sender
+                    | HeaderName::ResentFrom
+                    | HeaderName::Bcc
+                    | HeaderName::ResentBcc
+            )
+        })
+    {
+        return false;
+    }
+    let Some(from) = m.from() else { return false };
+    let mut addrs = from.iter();
+    addrs
+        .next()
+        .and_then(|a| a.address.as_deref())
+        .is_some_and(|a| a.eq_ignore_ascii_case(expected))
+        && addrs.next().is_none()
 }

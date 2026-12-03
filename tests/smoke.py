@@ -7,7 +7,10 @@ from pathlib import Path
 import secrets
 import signal
 import socket
-import ssl
+import smtplib
+import json
+import runpy
+import tomllib
 import subprocess
 import tempfile
 import time
@@ -31,7 +34,7 @@ def port():
 
 
 @contextlib.contextmanager
-def runtime(directory, http, tcp):
+def runtime(directory, http):
     with (directory / "runtime.log").open("w+") as log:
         p = subprocess.Popen([ROOT / "node_modules/.bin/wrangler", "dev", "--local",
                               "-c", directory / "wrangler.toml", "--port", str(http),
@@ -43,7 +46,7 @@ def runtime(directory, http, tcp):
                 if p.poll() is not None:
                     raise RuntimeError("Wrangler exited during startup")
                 try:
-                    with socket.create_connection(("127.0.0.1", tcp), timeout=.2):
+                    with socket.create_connection(("127.0.0.1", http), timeout=.2):
                         break
                 except OSError:
                     time.sleep(.1)
@@ -61,54 +64,87 @@ def runtime(directory, http, tcp):
 
 
 def test(directory):
-    http, tcp = port(), port()
-    cert, key = directory / "cert.pem", directory / "key.pem"
-    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-                    "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost",
-                    "-keyout", key, "-out", cert], stderr=subprocess.DEVNULL, check=True)
+    http = port()
+    origin = f"http://127.0.0.1:{http}"
     secret = secrets.token_urlsafe(32)
-    (directory / ".dev.vars").write_text(f'IMAP_PASSWORD={secret}\nTLS_CERT="{cert.read_text()}"\nTLS_KEY="{key.read_text()}"\n')
+    (directory / ".dev.vars").write_text(f"MAIL_OWNER_TOKEN={secret}\n")
     config = (ROOT / "wrangler.toml").read_text().replace('"worker/index.js"', f'"{ROOT}/worker/index.js"')
-    (directory / "wrangler.toml").write_text(config.replace("8993", str(tcp)).replace('command = "make wasm"', 'command = ""'))
-    tls = ssl.create_default_context(cafile=str(cert))
+    (directory / "wrangler.toml").write_text(config.replace('command = "make wasm"', 'command = ""') + '\nallowed_destination_addresses = ["customer@example.org"]\n')
+    binary = ROOT / "target/debug/bboxy-mail"
+    def cli(profile,*args,input="",ok=True,raw=False):
+        p=subprocess.run([binary,"--config",directory/profile,"--json",*map(str,args)],input=input,text=True,capture_output=True,timeout=35)
+        if ok:
+            assert p.returncode==0,(args,p.stderr)
+            return p.stdout if raw else json.loads(p.stdout)
+        assert p.returncode!=0,args
+        return p.stderr
+
+    @contextlib.contextmanager
+    def bridge():
+        proc=subprocess.Popen([binary,"--config",directory/"client","bridge","--imap","0","--smtp","0"],stdout=subprocess.PIPE,text=True)
+        try:
+            settings=json.loads(proc.stdout.readline())
+            yield [int(settings[k].split(":")[-1]) for k in ("imap","smtp")]
+        finally:
+            proc.terminate()
+            proc.wait(timeout=10)
 
     def client():
-        return imaplib.IMAP4_SSL("localhost", tcp, ssl_context=tls, timeout=10)
+        return imaplib.IMAP4("127.0.0.1", tcp, timeout=10)
 
     def deliver(address):
         req = urllib.request.Request(f"http://127.0.0.1:{http}/cdn-cgi/local/email?from=sender@example.org&to={address}", data=RAW)
         return urllib.request.urlopen(req, timeout=10).read()
 
-    with runtime(directory, http, tcp):
-        with client() as c:
-            c.login(ADDRESS, secret)
-            assert c.select("INBOX")[1] == [b"0"]
-        try:
-            deliver("other@example.invalid")
-        except urllib.error.HTTPError as error:
-            assert 400 <= error.code < 600
-        with client() as c:
-            c.login(ADDRESS, secret)
-            assert c.select()[1] == [b"0"]
-        # Input crosses the SQL chunk boundary. Replay the identical envelope and bytes.
-        deliver(ADDRESS)
-        deliver(ADDRESS)
-        with client() as c:
-            c.login(ADDRESS, secret)
-            assert c.select()[1] == [b"1"]
-            validity = c.response("UIDVALIDITY")[1]
-            assert c.uid("search", None, "ALL")[1] == [b"1"]
-            typ, data = c.uid("fetch", "1", "(UID BODY.PEEK[])")
-            assert typ == "OK" and data[0][1] == RAW
-            assert c.list()[1] == [b"() NIL INBOX"]
-            kind, metadata = c.uid("fetch", "1", "(ENVELOPE BODYSTRUCTURE RFC822.SIZE)")
-            assert kind == "OK" and b'"Smoke test"' in metadata[0]
-            assert b'"application" "octet-stream"' in metadata[0]
-            typ, partial = c.uid("fetch", "1", "(BODY.PEEK[]<12.19>)")
-            assert typ == "OK" and partial[0][1] == RAW[12:31]
-            assert c.uid("search", None, "UNSEEN")[1] == [b"1"]
-            assert c.uid("store", "1", "+FLAGS", "(\\Seen)")[0] == "OK"
-    with runtime(directory, http, tcp):
+    with runtime(directory, http):
+        cli("owner","setup","--url",origin,input=secret)
+        client_key=cli("owner","grant","desktop","client")["token"]
+        cli("client","setup","--url",origin,input=client_key)
+        assert (directory/"client").stat().st_mode & 0o077 == 0
+        agent_key=cli("owner","grant","frontdesk","receptionist")["token"]
+        cli("agent","setup","--url",origin,input=agent_key)
+        cfg=directory/"bboxy.toml"
+        cfg.write_text("[sidebar]\nconversation_fraction=0.45\n")
+        workspace=directory/"project"
+        for _ in range(2):
+            cli("agent","install-swarm",workspace,"--term-config",cfg,"--destination","channels/office")
+        parsed=tomllib.loads(cfg.read_text())
+        assert parsed["roles"]["receptionist"]["class"]=="worker" and parsed["harnesses"]["mail"]["arguments"]==["pane"] and parsed["sidebar"]["conversation_fraction"]==.45
+        auto=directory/"paired-project"
+        for _ in range(2):
+            installed=cli("owner","install-swarm",auto,"--actor","office","--term-config",cfg,"--destination","channels/office")
+            assert installed["actor"]=="office"
+        assert cli("agent","wait",0,"--timeout",0)["items"]==[]
+        with bridge() as (tcp,smtp):
+            with client() as c:
+                c.login(ADDRESS, client_key)
+                assert c.select("INBOX")[1] == [b"0"]
+            try:
+                deliver("other@example.invalid")
+            except urllib.error.HTTPError as error:
+                assert 400 <= error.code < 600
+            with client() as c:
+                c.login(ADDRESS, client_key)
+                assert c.select()[1] == [b"0"]
+            # Input crosses the SQL chunk boundary. Replay the identical envelope and bytes.
+            deliver(ADDRESS)
+            deliver(ADDRESS)
+            with client() as c:
+                c.login(ADDRESS, client_key)
+                assert c.select()[1] == [b"1"]
+                validity = c.response("UIDVALIDITY")[1]
+                assert c.uid("search", None, "ALL")[1] == [b"1"]
+                typ, data = c.uid("fetch", "1", "(UID BODY.PEEK[])")
+                assert typ == "OK" and data[0][1] == RAW
+                assert c.list()[1] == [b"() NIL INBOX"]
+                kind, metadata = c.uid("fetch", "1", "(ENVELOPE BODYSTRUCTURE RFC822.SIZE)")
+                assert kind == "OK" and b'"Smoke test"' in metadata[0]
+                assert b'"application" "octet-stream"' in metadata[0]
+                typ, partial = c.uid("fetch", "1", "(BODY.PEEK[]<12.19>)")
+                assert typ == "OK" and partial[0][1] == RAW[12:31]
+                assert c.uid("search", None, "UNSEEN")[1] == [b"1"]
+                assert c.uid("store", "1", "+FLAGS", "(\\Seen)")[0] == "OK"
+    with runtime(directory, http), bridge() as (tcp,smtp):
         c = client()
         try:
             c.login(ADDRESS, "incorrect")
@@ -119,16 +155,75 @@ def test(directory):
         finally:
             c.shutdown()
         with client() as c:
-            c.login(ADDRESS, secret)
+            c.login(ADDRESS, client_key)
             assert c.select(readonly=True)[1] == [b"1"]
             assert c.response("UIDVALIDITY")[1] == validity
             assert c.uid("search", None, "SEEN")[1] == [b"1"]
             typ, data = c.uid("fetch", "1", "(BODY.PEEK[HEADER.FIELDS (SUBJECT)])")
             assert typ == "OK" and data[0][1] == b"Subject: Smoke test\r\n\r\n"
             assert c.uid("store", "1", "-FLAGS", "(\\Seen)")[0] == "NO"
+        job=runpy.run_path(str(workspace/".bboxy/skills/mail-receptionist/receptionist.py"))
+        arrival=job["next_mail"](timeout=0)
+        assert arrival["uid"]==1
+        class Bus:
+            def __init__(self):
+                self.stored={}
+            def orient(self):
+                return {"actor":{"swarm_id":"office","seat_id":"reception","process_generation":1}}
+            def message_send(self,**args):
+                assert args["destination"]=="channels/office"
+                previous=self.stored.setdefault(args["op_id"],args)
+                assert previous==args
+                if len(self.stored)==1 and not hasattr(self,"lost"):
+                    self.lost=True
+                    raise ConnectionError("stored but response lost")
+                return {"kind":"stored","status":"accepted","message":{"envelope":{"id":args["op_id"]}}}
+        bus=Bus()
+        def handle(destination="channels/office"):
+            return job["finish"](bus,arrival["cursor"],1,"relay","Customer requested a callback",destination)
+        try:handle("channels/unapproved")
+        except ValueError:pass
+        else:raise AssertionError("unapproved relay")
+        try:handle()
+        except ConnectionError:pass
+        else:raise AssertionError("missing interrupted handoff")
+        assert handle()["uid"]==1 and len(bus.stored)==1
+        assert handle()["already_handled"]
+        draft=("draft","reply-1","customer@example.org","Re: callback","--uid","1")
+        created=cli("agent",*draft,input="Can we talk Monday?")
+        assert created["revision"]==1 and cli("agent",*draft,input="Can we talk Monday?")==created
+        assert "403" in cli("agent","send","reply-1",1,ok=False)
+        cli("owner","pause","--uid",1)
+        assert "409" in cli("agent",*draft,"--revision","1",input="Different",ok=False)
+        cli("owner","resume","--uid",1)
+        cli("owner",*draft,"--revision","1",input="Monday works.")
+        assert "409" in cli("owner","send","reply-1",1,ok=False)
+        sent=cli("owner","send","reply-1",2)
+        assert sent["state"]=="sent" and cli("owner","send","reply-1",2)==sent
+        cli("owner","draft","uncertain","blocked@example.org","Retry test",input="Synthetic failure")
+        for _ in range(2):
+            assert "unknown" in cli("owner","send","uncertain",1,ok=False)
+        events=cli("owner","changes",0)["items"]
+        assert sum(e["kind"]=="submission-started" and e["detail"]["id"]=="uncertain" for e in events)==1
+        view=cli("owner","pane","--once",raw=True)
+        assert "Smoke test" in view and "frontdesk" in view and "submitted" in view and "relayed" in view
+        screen=subprocess.run([binary,"--config",directory/"owner","pane"],input="1\ndraft reply-1\ninbox\nquit\n",text=True,capture_output=True,timeout=10,check=True).stdout
+        assert "Monday works." in screen and "Draft reply-1" in screen
+        with smtplib.SMTP("127.0.0.1",smtp,timeout=10) as outgoing:
+            outgoing.login(ADDRESS,client_key)
+            msg=f"From: {ADDRESS}\r\nTo: customer@example.org\r\nSubject: Bridge\r\nMessage-ID: <bridge@example.invalid>\r\n\r\nReply"
+            assert outgoing.sendmail(ADDRESS,"customer@example.org",msg)=={}
+            assert outgoing.sendmail(ADDRESS,"customer@example.org",msg)=={}
+            try:outgoing.sendmail(ADDRESS,"customer@example.org",msg.replace("From: "+ADDRESS,"From: forged@example.org"))
+            except smtplib.SMTPDataError as e:assert e.smtp_code==554
+            else:raise AssertionError("forged From")
+        audit=cli("owner","changes",0)["items"]
+        assert len([e for e in audit if e["kind"]=="submitted"])==2
+        cli("owner","revoke","frontdesk")
+        assert "401" in cli("agent","info",ok=False)
         with client() as writer, client() as stale:
-            writer.login(ADDRESS, secret)
-            stale.login(ADDRESS, secret)
+            writer.login(ADDRESS, client_key)
+            stale.login(ADDRESS, client_key)
             writer.select()
             stale.select()
             assert writer.store("1", "+FLAGS", "(\\Deleted)")[0] == "OK"
@@ -139,7 +234,7 @@ def test(directory):
             deliver(ADDRESS)
             assert writer.select()[1] == [b"0"]
             assert writer.response("UIDNEXT")[1] == [b"2"]
-    print("IMAPS login, recipient isolation, duplicate delivery, binary MIME, flags and restart passed")
+    print("Worker, IMAP/SMTP bridge, role setup, receptionist relay replay, drafts, submission, pane, revocation and restart passed")
 
 
 if __name__ == "__main__":

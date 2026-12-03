@@ -1,6 +1,7 @@
 // bboxy450-mail-worker · Credit reuse: https://github.com/bboxy450/bboxy450-mail-worker/blob/main/ATTRIBUTION.md
 import { DurableObject } from "cloudflare:workers";
-import { initSync, Tls, Session } from "../pkg/mail.js";
+import { initSync, summary, valid_sender } from "../pkg/mail.js";
+import { api, initializeApi, appendEvent } from "./api.js";
 import binary from "../pkg/mail_bg.wasm";
 initSync({ module: binary });
 
@@ -20,17 +21,10 @@ export default {
     }
     await box(env).deliver(await new Response(message.raw).arrayBuffer());
   },
-  async connect(socket, env) {
-    const inner = box(env).connect("inbox:993", { allowHalfOpen: true });
-    try {
-      await inner.opened;
-      await Promise.all([
-        socket.readable.pipeTo(inner.writable),
-        inner.readable.pipeTo(socket.writable),
-      ]);
-    } finally {
-      await Promise.allSettled([socket.close(), inner.close()]);
-    }
+  fetch(request, env) {
+    if (!new URL(request.url).pathname.startsWith("/v1/"))
+      return new Response(null, { status: 404 });
+    return box(env).fetch(request);
   },
 };
 
@@ -38,6 +32,7 @@ export class Mailbox extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
+
     this.sql.exec(
       "CREATE TABLE IF NOT EXISTS mail(uid INTEGER PRIMARY KEY AUTOINCREMENT, digest BLOB NOT NULL UNIQUE, received TEXT NOT NULL, size INTEGER NOT NULL, flags INTEGER NOT NULL DEFAULT 0)",
     );
@@ -48,6 +43,18 @@ export class Mailbox extends DurableObject {
     this.sql.exec(
       "INSERT INTO identity SELECT unixepoch() WHERE NOT EXISTS(SELECT 1 FROM identity)",
     );
+    ctx.storage.transactionSync(() => {
+      initializeApi(this.sql);
+      if (
+        !this.sql.exec("SELECT 1 FROM policy WHERE key='imported-v1'").toArray()
+          .length
+      ) {
+        this.sql.exec(
+          "INSERT INTO change(kind,actor,uid,detail) SELECT 'received','migration',uid,'{}' FROM mail WHERE flags>=0 ORDER BY uid",
+        );
+        this.sql.exec("INSERT INTO policy VALUES('imported-v1')");
+      }
+    });
   }
 
   async deliver(bytes) {
@@ -71,6 +78,17 @@ export class Mailbox extends DurableObject {
           bytes.byteLength,
         )
         .one();
+      const metadata = JSON.parse(summary(new Uint8Array(bytes)));
+      this.sql.exec(
+        "INSERT INTO headers(uid,subject,sender,message_id) VALUES(?,?,?,?)",
+        uid,
+        metadata.subject,
+        metadata.from,
+        metadata.message_id,
+      );
+      appendEvent(this.sql, "received", "email-routing", uid, {
+        subject: metadata.subject,
+      });
       for (let p = 0; p < bytes.byteLength; p += chunkSize) {
         this.sql.exec(
           "INSERT INTO part VALUES(?,?,?)",
@@ -80,6 +98,26 @@ export class Mailbox extends DurableObject {
         );
       }
     });
+  }
+
+  // Pre-HTTPS mailboxes have raw bytes but lack the header index.
+  indexLegacy(row) {
+    if (row.subject !== null) return row;
+    const part = this.sql
+      .exec(
+        "SELECT substr(data,1,65536) AS header FROM part WHERE uid=? AND n=0",
+        row.uid,
+      )
+      .toArray()[0];
+    const h = JSON.parse(summary(new Uint8Array(part?.header ?? 0)));
+    this.sql.exec(
+      "INSERT OR IGNORE INTO headers VALUES(?,?,?,?)",
+      row.uid,
+      h.subject,
+      h.from,
+      h.message_id,
+    );
+    return { ...row, subject: h.subject, sender: h.from };
   }
 
   ids() {
@@ -104,12 +142,22 @@ export class Mailbox extends DurableObject {
     return this.sql.exec("SELECT flags FROM mail WHERE uid=?", uid).one().flags;
   }
   setFlags(uid, flags) {
-    this.sql.exec("UPDATE mail SET flags=? WHERE uid=?", flags, uid);
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec("UPDATE mail SET flags=? WHERE uid=?", flags, uid);
+      appendEvent(this.sql, "flags", this.imapActor, uid, { flags });
+    });
   }
   expunge() {
     this.ctx.storage.transactionSync(() => {
       this.sql.exec(
         "DELETE FROM part WHERE uid IN (SELECT uid FROM mail WHERE flags>=0 AND (flags & 16)!=0)",
+      );
+      this.sql.exec(
+        "INSERT INTO change(kind,actor,uid,detail) SELECT 'expunged',?,uid,'{}' FROM mail WHERE flags>=0 AND (flags & 16)!=0",
+        this.imapActor,
+      );
+      this.sql.exec(
+        "DELETE FROM headers WHERE uid IN (SELECT uid FROM mail WHERE flags>=0 AND (flags & 16)!=0)",
       );
       // Keep only the digest and UID as a retry tombstone after releasing content.
       this.sql.exec(
@@ -134,46 +182,10 @@ export class Mailbox extends DurableObject {
     return raw;
   }
 
-  async connect(socket) {
-    const { TLS_CERT, TLS_KEY, MAIL_ADDRESS, IMAP_PASSWORD } = this.env;
-    if (!IMAP_PASSWORD || !TLS_KEY || !TLS_CERT)
-      throw new Error("Mailbox secrets missing");
-    const tls = new Tls(TLS_CERT, TLS_KEY);
-    const session = new Session();
-    const writer = socket.writable.getWriter();
-    const reader = socket.readable.getReader();
-    let line = [];
-    // Queue the greeting until rustls completes the peer's handshake.
-    let greeting = new TextEncoder().encode("* OK Personal mailbox ready\r\n");
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        const plain = tls.receive(value);
-        const wire = tls.send(greeting);
-        greeting = new Uint8Array();
-        if (wire.length) await writer.write(wire);
-        for (const byte of plain) {
-          line.push(byte);
-          if (line.length > 8192) return;
-          if (byte !== 10) continue;
-          const reply = session.command(
-            Uint8Array.from(line),
-            this,
-            MAIL_ADDRESS,
-            IMAP_PASSWORD,
-          );
-          line = [];
-          for (let i = 0; i < reply.length; i += 16384)
-            await writer.write(tls.send(reply.subarray(i, i + 16384)));
-          if (session.closed()) return;
-        }
-      }
-    } finally {
-      session.free();
-      tls.free();
-      await writer.close().catch(() => {});
-      reader.releaseLock();
-    }
+  validSender(raw) {
+    return valid_sender(raw, this.env.MAIL_ADDRESS);
+  }
+  fetch(request) {
+    return api(this, request);
   }
 }

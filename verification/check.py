@@ -21,7 +21,7 @@ packages = json.loads(subprocess.check_output(["cargo", "metadata", "--no-deps",
 assert {p["name"] for p in packages["packages"]} == {"bboxy450-mail-worker"}, "update crate inventory"
 subprocess.run(["cargo", "run", "--locked", "--example", "model", "--", root], check=True)
 
-for name, expected in [("MailboxDelivery", "pass"), ("BrokenDelivery", "safety")]:
+for name, expected in [("MailboxDelivery", "pass"), ("BrokenDelivery", "safety"), ("SubmitOnce","pass"), ("BrokenSubmit","safety"), ("RelayCursor","pass"), ("BrokenCursor","safety"), ("StalledCursor","liveness")]:
     cmd = ["java", "-Xmx256m", "-cp", jar, "tlc2.TLC", "-workers", "1", "-cleanup"]
     for graph in (True, False):
         opts = ["-dump", "dot,actionlabels", f"{name}.dot"] if graph else []
@@ -31,6 +31,8 @@ for name, expected in [("MailboxDelivery", "pass"), ("BrokenDelivery", "safety")
         (root / (cfg + ".log")).write_text(run.stdout)
         if graph or expected == "pass":
             assert run.returncode == 0 and "No error has been found" in run.stdout, run.stdout
+        elif expected=="liveness":
+            assert run.returncode==13 and "Temporal properties were violated" in run.stdout, run.stdout
         else:
             assert run.returncode == 12 and re.search(r"Invariant Inv\d+ is violated", run.stdout), run.stdout
     dot = (root / f"{name}.dot").read_text()
@@ -49,6 +51,7 @@ for name, expected in [("MailboxDelivery", "pass"), ("BrokenDelivery", "safety")
 # Bind retained local evidence to the exact runtime, model and tool inputs.
 files = ["Cargo.toml", "Cargo.lock", "package-lock.json", "wrangler.toml", "Makefile",
          "examples/model.rs", "verification/check.py", "tests/smoke.py", "worker/index.js"]
-files += [str(path) for path in sorted(Path("src").glob("*.rs"))]
+files += ["worker/api.js","swarm/SKILL.md","swarm/receptionist.py","scripts/install.py","scripts/onboard.py","tests/onboard.py","scripts/package.sh"]
+files += [str(path) for path in sorted(Path("src").rglob("*.rs"))]
 (root / "sources.json").write_text(json.dumps(
     {name: hashlib.sha256(Path(name).read_bytes()).hexdigest() for name in files}, indent=2))
