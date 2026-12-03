@@ -1,0 +1,23 @@
+[package]
+name = "bboxy450-mail-worker"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/bboxy450/bboxy450-mail-worker"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+wasm-bindgen = "=0.2.130"
+rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
+ring = { version = "0.17", features = ["wasm32_unknown_unknown_js"] }
+rustls-pemfile = "2"
+rustls-pki-types = { version = "1.16", features = ["web"] }
+imap-codec = { version = "=2.0.0-alpha.10", default-features = false }
+subtle = "2"
+mail-parser = { version = "0.11", default-features = false }
+
+[dev-dependencies]
+bbt-yarn = { package = "bboxy450-yarn", version = "=0.2.0", default-features = false, features = ["model", "macros"] }

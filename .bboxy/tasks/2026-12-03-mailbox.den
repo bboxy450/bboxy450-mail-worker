@@ -1,0 +1,24 @@
+module tasks.`2026-12-03-mailbox`
+
+task Mailbox {
+  title "Ship the Cloudflare personal mailbox"
+  verify $ make verify
+  paths "."
+  brief "Accept configured inbound mail durably, read it through authenticated IMAP with encrypted transport, configure domain replies through managed SMTP, and verify with a real client on a disposable local runtime. Publish only source and synthetic fixtures."
+
+  managed {
+    assignee = json"\"seat:01M8YJ66XMFMR7K429A8F6BVE4\""
+    authorship = json"{\"kind\":\"seat\",\"process_generation\":\"1\",\"public_key\":\"CnfxBq/Ek3D85e6zEqkEfNhl+hUfgjXrtx+tjXaHLQw=\",\"signer\":\"seat:01M8YJ66XMFMR7K429A8F6BVE4\"}"
+    created = json"\"2026-12-03T18:24:07.383Z\""
+    created_by = json"\"seat:01M8YJ66XMFMR7K429A8F6BVE4\""
+    delegated_by = json"\"seat:01M8YJ66XMFMR7K429A8F6BVE4\""
+    id = json"\"01M8YJCGK627D9C9C953PZ68A9\""
+    number = json"1"
+    role = json"\"solo\""
+    status = Claimed
+    swarm = json"\"01M64ADP8CDYN9VX5CR31SZ629\""
+    updated = json"\"2026-12-03T18:24:24.210Z\""
+    updated_by = json"\"seat:01M8YJ66XMFMR7K429A8F6BVE4\""
+    provenance = json"{\"digest\":\"sha256:d3ae6dfd6acbb3b341f34a1968ee4f4db0714ca898088e59e9ff97600fc2dbe3\",\"frontmatter_digest\":\"sha256:518bce664b5b82d4af0f494df9e17b341087e96f4027f48c12699e386dbdf097\",\"signer\":\"seat:01M8YJ66XMFMR7K429A8F6BVE4\",\"sig\":\"WDKuKMUh4U9CzRMUHLpWhVv9FyvwJy2K6ZXJHlsQxKd2elEwL29f6FZ7+srW/kH2cP1WDKOvO90MWhwdhBoQCQ==\",\"log\":\"bboxy://activity/index-94437a6be209f341482b200e24df9302eb1dff508c023cc4aadb4bc33d2ab682/5\",\"event\":{\"id\":\"01M8YJD14KKXV1WP6NHM0ZPR5W\",\"sequence\":5,\"hash\":\"c88fb47d24ded7c08cad2383a7de7afd38e1566a0b2b6952ff69aaac7ab22d53\"}}"
+  }
+}

@@ -1,0 +1,23 @@
+name = "bboxy450-mail-worker"
+main = "worker/index.js"
+compatibility_date = "2026-11-19"
+workers_dev = false
+preview_urls = false
+
+[build]
+command = "make wasm"
+
+[vars]
+MAIL_ADDRESS = "mail@example.invalid"
+
+[[durable_objects.bindings]]
+name = "MAILBOX"
+class_name = "Mailbox"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Mailbox"]
+
+[[connect]]
+protocol = "tcp"
+port = 8993

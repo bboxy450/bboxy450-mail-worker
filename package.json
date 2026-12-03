@@ -1,0 +1,8 @@
+{
+  "name": "bboxy450-mail-worker",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "wrangler": "4.170.0"
+  }
+}

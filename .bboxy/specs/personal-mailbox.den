@@ -1,0 +1,26 @@
+module specs.`personal-mailbox`
+
+spec PersonalMailbox {
+ title "One domain address, one durable INBOX"
+ intent "Use an ordinary mail client with a Cloudflare-hosted personal domain mailbox."
+ body """
+ Email Routing accepts the configured envelope recipient and at most 8 MiB per delivery. One address names one SQLite-backed Durable Object. Commit original MIME bytes, their digest and an increasing UID together. A byte-identical retry after expunge must leave the message absent.
+
+ A Spectrum Worker origin passes implicit TLS to rustls. Authenticate the full address and its mailbox password before reading INBOX. Preserve seen flags and UIDVALIDITY across restarts. A stale sequence number must never access another message. Large FETCH operations can be split. The only server-side folder is INBOX. Configure local Sent and Drafts.
+
+ The client submits replies directly to Cloudflare Email Sending over implicit TLS from the onboarded domain address. Public TCP and external recipients have paid-plan requirements. Domain cutover and spending are deployment decisions.
+
+ Acceptance: make verify exercises encrypted IMAP, durable delivery, retries and expunge in local workerd. Yarn and pinned Java TLC compare full bounded delivery graphs including a deliberately broken retry. Production delivery remains evidence specific to an onboarded domain.
+ """
+
+  managed {
+    authorship = json"{\"kind\":\"seat\",\"process_generation\":\"1\",\"public_key\":\"CnfxBq/Ek3D85e6zEqkEfNhl+hUfgjXrtx+tjXaHLQw=\",\"signer\":\"seat:01M8YJ66XMFMR7K429A8F6BVE4\"}"
+    created = json"\"2026-12-03T18:25:15.271Z\""
+    created_by = json"\"seat:01M8YJ66XMFMR7K429A8F6BVE4\""
+    id = json"\"01M8YJEJZEH57GDHZMQEKH6YVQ\""
+    number = json"2"
+    updated = json"\"2026-12-03T18:34:14.091Z\""
+    updated_by = json"\"seat:01M8YJ66XMFMR7K429A8F6BVE4\""
+    provenance = json"{\"digest\":\"sha256:ff51d7023490a6f4f454cc907ae87456272b5a4beb85d99e49579546731ec5f8\",\"frontmatter_digest\":\"sha256:1f81df8b7c2d7c4c334d6f30a41cdbe7fe10e148ee3bc2959a59bcee0faf1c72\",\"signer\":\"seat:01M8YJ66XMFMR7K429A8F6BVE4\",\"sig\":\"w3ftcccdA2gtK0cuxO9+UgNn4j6Q8Sq3YNc/cjefKW7xkPbBkdNtKOMzRWl7K/yabD0h3wVn+FYdmzhw6hA7Cw==\",\"log\":\"bboxy://activity/index-94437a6be209f341482b200e24df9302eb1dff508c023cc4aadb4bc33d2ab682/9\",\"event\":{\"id\":\"01M8YJZ16CKQAXWDVTVV2NV4EA\",\"sequence\":9,\"hash\":\"0ed123219f86acdfd3c6b3c60e5d6c413371a3a799471927fa92ae883edb926a\"}}"
+  }
+}
