@@ -4,21 +4,53 @@ task Mailbox {
   title "Ship the Cloudflare personal mailbox"
   verify $ make verify
   paths "."
-  brief "Accept configured inbound mail durably, read it through authenticated IMAP with encrypted transport, configure domain replies through managed SMTP, and verify with a real client on a disposable local runtime. Publish only source and synthetic fixtures."
+  brief """
+    Accept configured inbound mail durably, read it through authenticated IMAP with encrypted transport, configure domain replies through managed SMTP, and verify with a real client on a disposable local runtime. Publish only source and synthetic fixtures.
+
+    ## Report from seat:01M8YJ66XMFMR7K429A8F6BVE4
+
+    Published the Rust IMAPS mailbox. make verify exited 0 against a real local Worker with durable storage, duplicate delivery, restart, binary MIME and expunge. Expunge removes stored bodies. Managed SMTP removes the personal forwarding hop. The mailbox is locally verified.
+
+    ```json
+    {
+      "op_id": "01M8YK32RK2C89Q1FBCNEG03MQ",
+      "commit": "9360337e1f2b526e0a3eb4e3d9b0fee44e28f33e",
+      "report": "[[reports/2026-12-03-direct-mailbox.den]]",
+      "verify_result": {
+        "command": "make verify",
+        "exit_code": 0,
+        "evidence": [
+          {
+            "criterion": "IMAP over TLS and persistent delivery",
+            "reference": "tests/smoke.py"
+          },
+          {
+            "criterion": "Finite model and broken control",
+            "reference": "verification/check.py"
+          }
+        ]
+      }
+    }
+    ```
+    """
 
   managed {
     assignee = json"\"seat:01M8YJ66XMFMR7K429A8F6BVE4\""
     authorship = json"{\"kind\":\"seat\",\"process_generation\":\"1\",\"public_key\":\"CnfxBq/Ek3D85e6zEqkEfNhl+hUfgjXrtx+tjXaHLQw=\",\"signer\":\"seat:01M8YJ66XMFMR7K429A8F6BVE4\"}"
+    closed = json"{\"by\":\"seat:01M8YJ66XMFMR7K429A8F6BVE4\",\"op_id\":\"01M8YK3Q59FAMWNFB2A977TM64\"}"
     created = json"\"2026-12-03T18:24:07.383Z\""
     created_by = json"\"seat:01M8YJ66XMFMR7K429A8F6BVE4\""
     delegated_by = json"\"seat:01M8YJ66XMFMR7K429A8F6BVE4\""
     id = json"\"01M8YJCGK627D9C9C953PZ68A9\""
     number = json"1"
+    report = json"{\"commit\":\"9360337e1f2b526e0a3eb4e3d9b0fee44e28f33e\",\"op_id\":\"01M8YK32RK2C89Q1FBCNEG03MQ\",\"produced_by\":{\"class\":\"oracle\",\"harness\":\"bboxy450-harness\",\"role\":\"solo\"},\"report\":\"[[reports/2026-12-03-direct-mailbox.den]]\",\"reported_by\":\"seat:01M8YJ66XMFMR7K429A8F6BVE4\",\"summary\":\"Published the Rust IMAPS mailbox. make verify exited 0 against a real local Worker with durable storage, duplicate delivery, restart, binary MIME and expunge. Expunge removes stored bodies. Managed SMTP removes the personal forwarding hop. The mailbox is locally verified.\",\"verify_revision\":0}"
     role = json"\"solo\""
-    status = Claimed
+    status = Done
     swarm = json"\"01M64ADP8CDYN9VX5CR31SZ629\""
-    updated = json"\"2026-12-03T18:24:24.210Z\""
+    updated = json"\"2026-12-03T18:36:47.751Z\""
     updated_by = json"\"seat:01M8YJ66XMFMR7K429A8F6BVE4\""
-    provenance = json"{\"digest\":\"sha256:d3ae6dfd6acbb3b341f34a1968ee4f4db0714ca898088e59e9ff97600fc2dbe3\",\"frontmatter_digest\":\"sha256:518bce664b5b82d4af0f494df9e17b341087e96f4027f48c12699e386dbdf097\",\"signer\":\"seat:01M8YJ66XMFMR7K429A8F6BVE4\",\"sig\":\"WDKuKMUh4U9CzRMUHLpWhVv9FyvwJy2K6ZXJHlsQxKd2elEwL29f6FZ7+srW/kH2cP1WDKOvO90MWhwdhBoQCQ==\",\"log\":\"bboxy://activity/index-94437a6be209f341482b200e24df9302eb1dff508c023cc4aadb4bc33d2ab682/5\",\"event\":{\"id\":\"01M8YJD14KKXV1WP6NHM0ZPR5W\",\"sequence\":5,\"hash\":\"c88fb47d24ded7c08cad2383a7de7afd38e1566a0b2b6952ff69aaac7ab22d53\"}}"
+    verify_result = json"{\"command\":\"make verify\",\"evidence\":[{\"criterion\":\"IMAP over TLS and persistent delivery\",\"reference\":\"tests/smoke.py\"},{\"criterion\":\"Finite model and broken control\",\"reference\":\"verification/check.py\"}],\"exit_code\":0}"
+    provenance = json"{\"digest\":\"sha256:7e6f0c87a2ed8c413b018dc801e8ba656760fbdfaeae9c8cdb5ddda53dca550c\",\"frontmatter_digest\":\"sha256:08898a5a3364a26a7a2781db61e6975ac5d26074943c0c785b9042413578d982\",\"signer\":\"seat:01M8YJ66XMFMR7K429A8F6BVE4\",\"sig\":\"wPMxlhkQhk8TbqFf2iZsDz0BquHRw387XERp0k+MTZQIMdd/zDVxUn4HKyMUbXXsu3n2aCPjqqmj4g7E4ACCCA==\",\"log\":\"bboxy://activity/index-94437a6be209f341482b200e24df9302eb1dff508c023cc4aadb4bc33d2ab682/20\",\"event\":{\"id\":\"01M8YK3Q88R1MEHS822N2TYMW6\",\"sequence\":20,\"hash\":\"cc1e5bc41c218fd8ff5ff34d568b67d79fd5bbce6711d07bca3e95303970be9e\"}}"
+    body_tail = json"\"\\n\""
   }
 }
