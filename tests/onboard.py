@@ -24,6 +24,7 @@ with tempfile.TemporaryDirectory() as directory:
         path=req.full_url
         if ".workers.dev" in path:
             assert req.headers["Authorization"]=="Bearer "+json.loads(profile.read_text())["token"]
+            assert req.get_header("User-agent")=="bboxy-mail-onboard","workers.dev refuses the default Python agent"
             return io.BytesIO(json.dumps({"address":address,"role":"owner"}).encode())
         if path.endswith("/zones/"+zone):result={"name":"example.org","account":{"id":account}}
         elif path.endswith("/email/routing"):result={"enabled":True}

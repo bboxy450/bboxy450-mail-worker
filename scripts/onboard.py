@@ -78,7 +78,7 @@ def main():
         credentials.write_text(json.dumps({"MAIL_OWNER_TOKEN":profile["token"]}))
         subprocess.run([ROOT/"node_modules/.bin/wrangler","deploy","--name",name,"--var",f"MAIL_ADDRESS:{address}",*(["--var","MAIL_CATCH_ALL:1"] if args.catch_all else []),"--secrets-file",credentials],cwd=ROOT,env=env,check=True)
     # Confirm the deployed identity before connecting the mail route.
-    req=urllib.request.Request(origin+"/v1/info",headers={"Authorization":"Bearer "+profile["token"]})
+    req=urllib.request.Request(origin+"/v1/info",headers={"Authorization":"Bearer "+profile["token"],"User-Agent":"bboxy-mail-onboard"})  # workers.dev refuses urllib's default agent (403, error 1010)
     with urllib.request.urlopen(req,timeout=30) as res:identity=json.load(res)
     if identity.get("address")!=address or identity.get("role")!="owner":raise RuntimeError("Deployed mailbox identity mismatch")
     if not found:
