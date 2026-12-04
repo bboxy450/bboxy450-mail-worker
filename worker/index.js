@@ -2,6 +2,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { initSync, summary, valid_sender } from "../pkg/mail.js";
 import { api, initializeApi, appendEvent } from "./api.js";
+import { accepts } from "./recipient.js";
 import binary from "../pkg/mail_bg.wasm";
 initSync({ module: binary });
 
@@ -11,7 +12,7 @@ const box = (env) => env.MAILBOX.getByName(env.MAIL_ADDRESS.toLowerCase());
 
 export default {
   async email(message, env) {
-    if (message.to.toLowerCase() !== env.MAIL_ADDRESS.toLowerCase()) {
+    if (!accepts(env, message.to)) {
       message.setReject("Unknown recipient");
       return;
     }

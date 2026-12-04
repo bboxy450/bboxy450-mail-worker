@@ -5,6 +5,7 @@ wasm:
 
 verify: formal smoke
 	python3 tests/onboard.py
+	node --test tests/recipient.test.mjs
 	cargo fmt --check
 	cargo test --locked
 
