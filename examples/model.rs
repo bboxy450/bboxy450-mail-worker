@@ -83,6 +83,32 @@ handoff!(RelayCursor, false, true);
 handoff!(BrokenCursor, true, true);
 handoff!(StalledCursor, false, false);
 
+// Two bindings contend for one persistent local profile. A retry can use only its reserved token.
+macro_rules! named_grant {
+    ($model:ident, $wrong:tt) => {
+        bbt_yarn::protocol! {
+            pub mod $model {
+                state { reserved: bool = false; issued: bool = false; wrong_actor: bool = false; }
+                events { Reserve; Issue; WrongBinding; Restart; }
+                on Reserve { case reserve when true => {set reserved=true; preserve issued,wrong_actor;} }
+                on Issue {
+                    case matching when reserved => {set issued=true; preserve reserved,wrong_actor;}
+                    case missing when !reserved => {preserve reserved,issued,wrong_actor; reject Unreserved;}
+                }
+                on WrongBinding {
+                    case refused when reserved => {set wrong_actor=$wrong; preserve reserved,issued;}
+                    case missing when !reserved => {preserve reserved,issued,wrong_actor; reject Unreserved;}
+                }
+                on Restart { case recover when true => {preserve reserved,issued,wrong_actor;} }
+                #[invariant(id="GRANT-1")]
+                fn credential_stays_bound() { !wrong_actor && (!issued || reserved) }
+            }
+        }
+    };
+}
+named_grant!(NamedGrant, false);
+named_grant!(BrokenNamedGrant, true);
+
 fn main() {
     let root = std::env::args_os().nth(1).unwrap();
     let mut manifest = String::new();
@@ -94,6 +120,8 @@ fn main() {
         (RelayCursor::model(), "pass"),
         (BrokenCursor::model(), "safety"),
         (StalledCursor::model(), "liveness"),
+        (NamedGrant::model(), "pass"),
+        (BrokenNamedGrant::model(), "safety"),
     ] {
         bbt_yarn::model::corpus::export(model, expected, root.as_ref(), &mut manifest).unwrap();
     }

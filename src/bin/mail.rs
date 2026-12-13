@@ -1,10 +1,12 @@
 // bboxy450-mail-worker · Credit reuse: https://github.com/bboxy450/bboxy450-mail-worker/blob/main/ATTRIBUTION.md
 #[path = "mail/bridge.rs"]
 mod bridge;
+#[path = "mail/mime.rs"]
+mod mime;
 #[path = "mail/pane.rs"]
 mod pane;
 use anyhow::{Context, Result, ensure};
-use bboxy450_mail_worker::client::{Client, Pairing};
+use bboxy450_mail_worker::client::{Client, Pairing, Profiles, private_file};
 use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
 use std::{
@@ -20,8 +22,10 @@ use std::{
     about = "Cloudflare mailbox for bboxy agents and their operators"
 )]
 struct Args {
-    #[arg(long, global = true, env = "BBOXY_MAIL_CONFIG")]
+    #[arg(long, global = true)]
     config: Option<PathBuf>,
+    #[arg(long, global = true, conflicts_with = "config")]
+    mailbox: Option<String>,
     #[arg(long, global = true, help = "Print compact machine-readable results")]
     json: bool,
     #[command(subcommand)]
@@ -33,13 +37,21 @@ enum Command {
     Setup {
         #[arg(long)]
         url: Option<String>,
+        /// Read the credential from a private file instead of stdin.
+        #[arg(long, requires = "url")]
+        token_file: Option<PathBuf>,
     },
+    /// List local profiles without contacting Workers.
+    List,
     Info,
     /// Issue a revocable credential. Output contains the secret once.
     Grant {
         actor: String,
         #[arg(value_parser=["reader","receptionist","client"])]
         role: String,
+        /// Pair a named local profile without printing its credential.
+        #[arg(long)]
+        save_as: Option<String>,
     },
     Revoke {
         actor: String,
@@ -52,6 +64,19 @@ enum Command {
         uid: u64,
         #[arg(long)]
         raw: bool,
+        /// Return bounded text, headers and attachment metadata.
+        #[arg(long, conflicts_with_all = ["raw", "raw_offset"])]
+        metadata: bool,
+        /// Return one base64 page of the raw message.
+        #[arg(long, conflicts_with = "raw")]
+        raw_offset: Option<usize>,
+    },
+    /// Read one page of a decoded MIME attachment.
+    Attachment {
+        uid: u64,
+        index: usize,
+        #[arg(long, default_value_t = 0)]
+        offset: usize,
     },
     Thread {
         uid: u64,
@@ -112,6 +137,9 @@ enum Command {
         imap: u16,
         #[arg(long, default_value_t = 1025)]
         smtp: u16,
+        /// Exit when a supervising process closes stdin.
+        #[arg(long, hide = true)]
+        parent_pipe: bool,
     },
     Pane {
         #[arg(long)]
@@ -129,9 +157,9 @@ enum Command {
         actor: String,
     },
 }
-fn read_input(limit: u64) -> Result<String> {
+fn read_input(input: impl Read, limit: u64) -> Result<String> {
     let mut text = String::new();
-    io::stdin().take(limit + 1).read_to_string(&mut text)?;
+    input.take(limit + 1).read_to_string(&mut text)?;
     ensure!(text.len() as u64 <= limit, "input too large");
     Ok(text)
 }
@@ -153,18 +181,20 @@ fn main() {
 }
 fn run() -> Result<()> {
     let args = Args::parse();
-    let path = args
-        .config
-        .or_else(|| {
-            env::var_os("HOME").map(|p| PathBuf::from(p).join(".config/bboxy-mail/profile.json"))
-        })
-        .context("set --config")?;
     let print = |v: Value| {
         if args.json {
             println!("{v}")
         } else {
             println!("{}", serde_json::to_string_pretty(&v).unwrap())
         }
+    };
+    if matches!(args.command, Command::List) {
+        print(json!({"mailboxes": Profiles::from_environment()?.list()?}));
+        return Ok(());
+    }
+    let path = match args.config {
+        Some(path) => path,
+        None => Profiles::from_environment()?.path(args.mailbox.as_deref().unwrap_or("default"))?,
     };
     if let Command::InstallSwarm {
         workspace,
@@ -186,34 +216,7 @@ fn run() -> Result<()> {
             component(actor)?;
             let dir = path.parent().context("profile parent")?.join("agents");
             let target = dir.join(format!("{actor}.json"));
-            if !target.exists() {
-                std::fs::create_dir_all(&dir)?;
-                let next = Pairing {
-                    url: paired.url.clone(),
-                    token: format!(
-                        "{}{}",
-                        uuid::Uuid::new_v4().simple(),
-                        uuid::Uuid::new_v4().simple()
-                    ),
-                };
-                let mut f = tempfile::NamedTempFile::new_in(&dir)?;
-                f.write_all(&serde_json::to_vec(&next)?)?;
-                f.as_file().sync_all()?;
-                if let Err(e) = f.persist_noclobber(&target)
-                    && e.error.kind() != io::ErrorKind::AlreadyExists
-                {
-                    return Err(e.into());
-                }
-            }
-            let next = Pairing::load(&target)?;
-            ensure!(
-                next.url == paired.url,
-                "agent profile belongs to a different mailbox"
-            );
-            client.post(
-                "/grants",
-                json!({"actor":actor,"role":"receptionist","token":next.token}),
-            )?;
+            grant_profile(&client, &paired, &target, actor, "receptionist", true)?;
             target
         } else {
             path.clone()
@@ -221,27 +224,55 @@ fn run() -> Result<()> {
         print(install(workspace, destination, &profile, &term)?);
         return Ok(());
     }
-    if let Command::Setup { url: Some(url) } = &args.command {
+    if let Command::Setup {
+        url: Some(url),
+        token_file,
+    } = &args.command
+    {
+        let token = match token_file {
+            Some(path) => {
+                private_file(path).context("read credential file")?;
+                read_input(std::fs::File::open(path)?, 256)?
+            }
+            None => read_input(io::stdin(), 256)?,
+        };
         let p = Pairing {
             url: url.clone(),
-            token: read_input(256)?.trim().into(),
+            token: token.trim().into(),
         };
         let info = Client::new(p.clone())?.get("/info")?;
         p.save(&path)?;
         print(info);
         return Ok(());
     }
-    let c = Client::new(Pairing::load(&path)?)?;
+    let paired = Pairing::load(&path)?;
+    let c = Client::new(paired.clone())?;
     let result=match args.command {
         Command::Setup{..}|Command::Info=>c.get("/info")?,
-        Command::Grant{actor,role}=>c.post("/grants",json!({ "actor":actor,"role":role }))?,
+        Command::Grant{actor,role,save_as}=>{
+            if let Some(name) = save_as {
+                ensure!(name != "default", "grant requires a named profile");
+                let target = Profiles::from_environment()?.path(&name)?;
+                ensure!(target != path, "grant profile must differ from the source profile");
+                grant_profile(&c, &paired, &target, &actor, &role, false)?;
+                json!({"actor":actor,"role":role,"profile":name})
+            } else {
+                c.post("/grants",json!({ "actor":actor,"role":role }))?
+            }
+        },
         Command::Revoke{actor}=>c.delete(&format!("/grants/{}",component(&actor)?))?,
         Command::Inbox{before}=>c.get(&format!("/messages?before={before}"))?,
-        Command::Read{uid,raw}=>{
+        Command::Read{uid,raw,metadata,raw_offset}=>{
             let bytes=c.raw(uid)?;
             if raw{io::stdout().write_all(&bytes)?;return Ok(())}
-            let m=mail_parser::MessageParser::default().parse(&bytes).context("unparseable MIME; use --raw")?;
+            if let Some(offset) = raw_offset { print(mime::raw(uid, &bytes, offset)?); return Ok(()) }
+            let m=mime::parse(&bytes)?;
+            if metadata { print(mime::read(uid, &m)); return Ok(()) }
             json!({"uid":uid,"subject":m.subject(),"from":m.header_raw("From").map(str::trim),"text":m.body_text(0),"history":c.get(&format!("/messages/{uid}"))?})
+        }
+        Command::Attachment{uid,index,offset}=>{
+            let bytes=c.raw(uid)?;
+            mime::attachment(uid, &mime::parse(&bytes)?, index, offset)?
         }
         Command::Thread{uid}=>c.get(&format!("/messages/{uid}"))?,
         Command::Changes{after}=>c.changes(after)?,
@@ -262,18 +293,78 @@ fn run() -> Result<()> {
         }
         Command::Triage{uid,category,note,destination}=>c.post("/triage",json!({ "uid":uid,"category":category,"note":note,"destination":destination }))?,
         Command::Receipt{uid,receipt}=>c.post("/relay",json!({ "uid":uid,"receipt":receipt }))?,
-        Command::Draft{id,to,subject,uid,revision}=>c.post(&format!("/drafts/{}",component(&id)?),json!({"uid":uid,"to":to,"subject":subject,"text":read_input(200000)?,"revision":revision}))?,
+        Command::Draft{id,to,subject,uid,revision}=>c.post(&format!("/drafts/{}",component(&id)?),json!({"uid":uid,"to":to,"subject":subject,"text":read_input(io::stdin(), 200000)?,"revision":revision}))?,
         Command::ShowDraft{id}=>c.get(&format!("/drafts/{}",component(&id)?))?,
         Command::Send{id,revision}=>c.post(&format!("/drafts/{}/send",component(&id)?),json!({"revision":revision}))?,
         Command::Pause{uid}=>c.post("/policy",json!({"uid":uid.unwrap_or(0),"paused":true}))?,
         Command::Resume{uid}=>c.post("/policy",json!({"uid":uid.unwrap_or(0),"paused":false}))?,
-        Command::Bridge{imap,smtp}=>{bridge::serve(c,imap,smtp)?;return Ok(())}
+        Command::Bridge{imap,smtp,parent_pipe}=>{
+            if parent_pipe {
+                std::thread::spawn(|| {
+                    let _ = io::copy(&mut io::stdin().lock(), &mut io::sink());
+                    std::process::exit(0);
+                });
+            }
+            bridge::serve(c,imap,smtp)?;
+            return Ok(())
+        }
         Command::Pane{once}=>{pane::show(c,once)?;return Ok(())}
-        Command::InstallSwarm{..}=>unreachable!(),
+        Command::InstallSwarm{..}|Command::List=>unreachable!(),
     };
     print(result);
     Ok(())
 }
+// Save the same token before contacting the Worker so a lost response can be retried.
+fn grant_profile(
+    c: &Client,
+    paired: &Pairing,
+    target: &Path,
+    actor: &str,
+    role: &str,
+    allow_legacy_profile: bool,
+) -> Result<()> {
+    component(actor)?;
+    if !target.exists() {
+        let dir = target.parent().context("profile parent")?;
+        std::fs::create_dir_all(dir)?;
+        let next = Pairing {
+            url: paired.url.clone(),
+            token: format!(
+                "{}{}",
+                uuid::Uuid::new_v4().simple(),
+                uuid::Uuid::new_v4().simple()
+            ),
+        };
+        let mut file = tempfile::NamedTempFile::new_in(dir)?;
+        file.write_all(&serde_json::to_vec(&json!({
+            "url": next.url, "token": next.token, "grant": {"actor": actor, "role": role}
+        }))?)?;
+        file.as_file().sync_all()?;
+        if let Err(error) = file.persist_noclobber(target)
+            && error.error.kind() != io::ErrorKind::AlreadyExists
+        {
+            return Err(error.into());
+        }
+    }
+    private_file(target)?;
+    let saved: Value = serde_json::from_slice(&std::fs::read(target)?)?;
+    ensure!(
+        saved["grant"] == json!({"actor": actor, "role": role})
+            || (allow_legacy_profile && saved.get("grant").is_none()),
+        "grant profile belongs to a different actor or role"
+    );
+    let next: Pairing = serde_json::from_value(saved)?;
+    ensure!(
+        next.url == paired.url && next.token != paired.token,
+        "grant profile must belong to this mailbox and use a distinct credential"
+    );
+    c.post(
+        "/grants",
+        json!({"actor": actor, "role": role, "token": next.token}),
+    )?;
+    Ok(())
+}
+
 fn install(root: &Path, destinations: &[String], config: &Path, term: &Path) -> Result<Value> {
     let client = Client::new(Pairing::load(config)?)?;
     let info = client.get("/info")?;

@@ -1,6 +1,6 @@
 [package]
 name = "bboxy450-mail-worker"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 default-run = "bboxy-mail"
 license = "MIT"
@@ -24,6 +24,7 @@ ureq = { version = "3", features = ["json"] }
 clap = { version = "4", features = ["derive", "env"] }
 anyhow = "1"
 base64 = "0.22"
+sha2 = "0.10"
 toml_edit = "0.25"
 uuid = { version = "1", features = ["v4"] }
 tempfile = "3"

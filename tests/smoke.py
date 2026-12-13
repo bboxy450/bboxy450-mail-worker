@@ -1,6 +1,8 @@
 # bboxy450-mail-worker · Credit reuse: https://github.com/bboxy450/bboxy450-mail-worker/blob/main/ATTRIBUTION.md
 """Exercise Email Routing, persisted Durable Object storage and the public TLS handler."""
+import base64
 import contextlib
+import hashlib
 import imaplib
 import os
 from pathlib import Path
@@ -98,6 +100,39 @@ def test(directory):
 
     with runtime(directory, http):
         cli("owner","setup","--url",origin,input=secret)
+        named_env = {**os.environ, "HOME": str(directory), "BBOXY_MAIL_CONFIG": str(directory / "owner")}
+        token_path = directory / "pair-token"
+        token_path.write_text(secret)
+        token_path.chmod(0o600)
+
+        def named(*args, ok=True):
+            result = subprocess.run([binary, "--json", *map(str, args)], text=True, capture_output=True, env=named_env, timeout=15)
+            assert (result.returncode == 0) == ok, (args, result.stderr)
+            return json.loads(result.stdout) if ok else result.stderr
+
+        assert named("list")["mailboxes"] == ["default"]
+        assert named("setup", "--mailbox=other", f"--url={origin}", f"--token-file={token_path}")["role"] == "owner"
+        assert named("info", "--mailbox=other")["address"] == ADDRESS
+        grant = ("grant", "--mailbox=default", "--save-as=named-reader", "--", "named-reader", "reader")
+        first = named(*grant)
+        assert first == {"actor": "named-reader", "role": "reader", "profile": "named-reader"}
+        assert named(*grant) == first
+        assert named("grant", "--save-as=named-reader", "--", "wrong-actor", "reader", ok=False)
+        assert named("info", "--mailbox=named-reader")["role"] == "reader"
+        assert named("list")["mailboxes"] == ["default", "named-reader", "other"]
+        assert named("revoke", "--", "named-reader") == {"revoked": "named-reader"}
+        assert "401" in named("info", "--mailbox=named-reader", ok=False)
+        child = subprocess.Popen([binary, "--json", "bridge", "--mailbox=default", "--imap=0", "--smtp=0", "--parent-pipe"],
+                                 env=named_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        try:
+            listeners = json.loads(child.stdout.readline())
+            assert listeners["imap"].startswith("127.0.0.1:") and listeners["smtp"].startswith("127.0.0.1:")
+            child.stdin.close()
+            assert child.wait(timeout=5) == 0
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
         client_key=cli("owner","grant","desktop","client")["token"]
         cli("client","setup","--url",origin,input=client_key)
         assert (directory/"client").stat().st_mode & 0o077 == 0
@@ -164,6 +199,15 @@ def test(directory):
             assert c.uid("store", "1", "-FLAGS", "(\\Seen)")[0] == "NO"
         job=runpy.run_path(str(workspace/".bboxy/skills/mail-receptionist/receptionist.py"))
         arrival=job["next_mail"](timeout=0)
+        metadata = named("read", "--metadata", "--mailbox=other", "--", 1)
+        assert metadata["subject"] == "Smoke test"
+        first_page = named("read", "--raw-offset=0", "--", 1)
+        assert first_page["sha256"] == hashlib.sha256(RAW).hexdigest()
+        assert first_page["bytes"] == len(RAW)
+        offset = first_page["next_offset"]
+        assert offset == 49152 and base64.b64decode(first_page["base64"]) == RAW[:offset]
+        second_page = named("read", f"--raw-offset={offset}", "--", 1)
+        assert base64.b64decode(second_page["base64"]) == RAW[offset:second_page["next_offset"]]
         assert arrival["uid"]==1
         class Bus:
             def __init__(self):

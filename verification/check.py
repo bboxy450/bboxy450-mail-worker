@@ -21,7 +21,7 @@ packages = json.loads(subprocess.check_output(["cargo", "metadata", "--no-deps",
 assert {p["name"] for p in packages["packages"]} == {"bboxy450-mail-worker"}, "update crate inventory"
 subprocess.run(["cargo", "run", "--locked", "--example", "model", "--", root], check=True)
 
-for name, expected in [("MailboxDelivery", "pass"), ("BrokenDelivery", "safety"), ("SubmitOnce","pass"), ("BrokenSubmit","safety"), ("RelayCursor","pass"), ("BrokenCursor","safety"), ("StalledCursor","liveness")]:
+for name, expected in [("MailboxDelivery", "pass"), ("BrokenDelivery", "safety"), ("SubmitOnce","pass"), ("BrokenSubmit","safety"), ("RelayCursor","pass"), ("BrokenCursor","safety"), ("StalledCursor","liveness"), ("NamedGrant","pass"), ("BrokenNamedGrant","safety")]:
     cmd = ["java", "-Xmx256m", "-cp", jar, "tlc2.TLC", "-workers", "1", "-cleanup"]
     for graph in (True, False):
         opts = ["-dump", "dot,actionlabels", f"{name}.dot"] if graph else []

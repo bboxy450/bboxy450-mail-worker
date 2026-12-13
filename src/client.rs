@@ -3,7 +3,12 @@
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{fs, io::Write, path::Path, time::Duration};
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Pairing {
@@ -12,19 +17,7 @@ pub struct Pairing {
 }
 impl Pairing {
     pub fn load(path: &Path) -> Result<Self> {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            ensure!(
-                fs::metadata(path)
-                    .context("run bboxy-mail setup first")?
-                    .permissions()
-                    .mode()
-                    & 0o077
-                    == 0,
-                "mail profile must be private (0600)"
-            );
-        }
+        private_file(path).context("read mailbox profile (run bboxy-mail setup first)")?;
         Ok(serde_json::from_slice(&fs::read(path)?)?)
     }
     pub fn save(&self, path: &Path) -> Result<()> {
@@ -36,6 +29,80 @@ impl Pairing {
         tmp.persist(path)?;
         Ok(())
     }
+}
+
+pub fn private_file(path: &Path) -> Result<()> {
+    ensure!(fs::metadata(path)?.is_file(), "expected a regular file");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        ensure!(
+            fs::metadata(path)?.permissions().mode() & 0o077 == 0,
+            "mail profile must be private (0600)"
+        );
+    }
+    Ok(())
+}
+
+pub struct Profiles {
+    root: PathBuf,
+    default: PathBuf,
+}
+
+impl Profiles {
+    pub fn from_environment() -> Result<Self> {
+        let root = PathBuf::from(std::env::var_os("HOME").context("HOME is unavailable")?)
+            .join(".config/bboxy-mail");
+        let default = std::env::var_os("BBOXY_MAIL_CONFIG")
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| root.join("profile.json"));
+        Ok(Self { root, default })
+    }
+
+    pub fn path(&self, name: &str) -> Result<PathBuf> {
+        ensure!(profile_name(name), "invalid mailbox profile name");
+        Ok(if name == "default" {
+            self.default.clone()
+        } else {
+            self.root.join("profiles").join(format!("{name}.json"))
+        })
+    }
+
+    pub fn list(&self) -> Result<Vec<String>> {
+        let mut names = Vec::new();
+        match fs::read_dir(self.root.join("profiles")) {
+            Ok(entries) => {
+                for entry in entries {
+                    let path = entry?.path();
+                    if path.extension().is_some_and(|ext| ext == "json")
+                        && let Some(name) = path.file_stem().and_then(|stem| stem.to_str())
+                        && name != "default"
+                        && profile_name(name)
+                        && path.is_file()
+                    {
+                        names.push(name.to_owned());
+                    }
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+        names.sort_unstable();
+        if self.default.is_file() {
+            names.insert(0, "default".into());
+        }
+        Ok(names)
+    }
+}
+
+fn profile_name(name: &str) -> bool {
+    let first = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
+    name.len() <= 63
+        && name.bytes().next().is_some_and(first)
+        && name
+            .bytes()
+            .all(|byte| first(byte) || b"-_".contains(&byte))
 }
 
 #[derive(Clone)]
