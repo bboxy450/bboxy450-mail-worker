@@ -15,7 +15,7 @@ flowchart LR
     Bridge --> SDK
 ```
 
-One address maps to one Durable Object. There is no public mail-server port, webmail frontend, Spectrum subscription or server TLS certificate to manage. HTTPS returns JSON metadata and raw MIME bytes. The Worker embeds Rust for IMAP and MIME handling. The native client, pane and bridge are Rust.
+One address maps to one Durable Object. There is no public mail-server port, webmail frontend, Spectrum subscription or server TLS certificate to manage. HTTPS returns JSON metadata and raw MIME bytes. The Worker runs a Rust MIME Servitor for incoming headers and outgoing sender validation. The existing Rust IMAP compatibility endpoint keeps its own bindings. The native client, pane and bridge are Rust.
 
 ## Install the desktop client
 
@@ -95,6 +95,19 @@ Workers Paid starts at **$5 per account per month** and is required to send to a
    ```
 
 The script creates a private owner profile, deploys the HTTPS Worker, validates its address and authenticated identity, and connects the exact address to it. With `--catch-all` every address on the domain is an alias of that mailbox: the Worker accepts them (`MAIL_CATCH_ALL`), and the zone's catch-all rule is pointed at it. The output's `replaced_catch_all` is the rule it replaced; keep it, it is the rollback. Its rerun reuses that profile. An existing conflicting route requires an explicit cutover. The script never upgrades a subscription. If you operate a previous release, retain its Worker name, Durable Object namespace and address when redeploying; configure MAIL_OWNER_TOKEN for the new API and pair clients with the bridge. A new Worker name creates a separate mailbox.
+
+## MIME Servitor
+
+`pkg/mail_servitor.wasm` reads MIME jobs on `jobs` and returns summaries or sender
+verdicts on `results`. Each frame handles one complete message and retains no
+mail or state. The Cloudflare host supplies Email Routing, SQLite, and Email
+Sending. Watch the inbox headers and sender-validation responses through the
+existing API. Remove or roll back the Worker version to dismiss the cartridge.
+
+A job starts with ASCII `S` for a summary, or `V` followed by the UTF-8
+allowed sender. Stream MIME as chunks up to 64 KiB, with at most 8 MiB total,
+and terminate with an empty message. The result is UTF-8 JSON for `S`, or one
+byte (0 or 1) for `V`.
 
 ## State and recovery
 

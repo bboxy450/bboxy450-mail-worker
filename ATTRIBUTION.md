@@ -17,3 +17,5 @@ Retain applicable origin and license notices. Identify reused material as
 “Copied from”, “Adapted from”, or “Translated from”, with the original source
 and what was reused. Credit independent inspiration as “Inspired by” when
 possible. Follow the terms of the license governing the material.
+
+The MIME cartridge implements the [Singularity Servitor port ABI](https://github.com/bboxy450/bboxy450-singularity/blob/main/crates/bboxy450-servitor/src/lib.rs).

@@ -1,6 +1,7 @@
 // bboxy450-mail-worker · Credit reuse: https://github.com/bboxy450/bboxy450-mail-worker/blob/main/ATTRIBUTION.md
 import { DurableObject } from "cloudflare:workers";
-import { initSync, summary, valid_sender } from "../pkg/mail.js";
+import { initSync } from "../pkg/mail.js";
+import { summary, validSender } from "./mail-servitor.js";
 import { api, initializeApi, appendEvent } from "./api.js";
 import { accepts } from "./recipient.js";
 import binary from "../pkg/mail_bg.wasm";
@@ -79,7 +80,7 @@ export class Mailbox extends DurableObject {
           bytes.byteLength,
         )
         .one();
-      const metadata = JSON.parse(summary(new Uint8Array(bytes)));
+      const metadata = summary(new Uint8Array(bytes));
       this.sql.exec(
         "INSERT INTO headers(uid,subject,sender,message_id) VALUES(?,?,?,?)",
         uid,
@@ -110,7 +111,7 @@ export class Mailbox extends DurableObject {
         row.uid,
       )
       .toArray()[0];
-    const h = JSON.parse(summary(new Uint8Array(part?.header ?? 0)));
+    const h = summary(new Uint8Array(part?.header ?? 0));
     this.sql.exec(
       "INSERT OR IGNORE INTO headers VALUES(?,?,?,?)",
       row.uid,
@@ -184,7 +185,7 @@ export class Mailbox extends DurableObject {
   }
 
   validSender(raw) {
-    return valid_sender(raw, this.env.MAIL_ADDRESS);
+    return validSender(raw, this.env.MAIL_ADDRESS);
   }
   fetch(request) {
     return api(this, request);

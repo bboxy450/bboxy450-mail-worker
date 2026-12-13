@@ -34,3 +34,7 @@ path = "src/bin/mail.rs"
 
 [dev-dependencies]
 bbt-yarn = { package = "bboxy450-yarn", version = "=0.2.0", default-features = false, features = ["model", "macros"] }
+
+[[example]]
+name = "mail-servitor"
+crate-type = ["cdylib"]
