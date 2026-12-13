@@ -62,6 +62,8 @@ def main():
                 new.write(data)
                 os.fchmod(new.fileno(),0o755)
             os.replace(new.name,target)
+        installed = subprocess.check_output([target, "--version"], text=True, timeout=10)
+        result["version"] = "v" + installed.strip().split()[-1]
         result["sha256"]=digest
         if args.with_term and not term:
             if osname!="darwin":
