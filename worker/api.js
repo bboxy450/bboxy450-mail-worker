@@ -24,6 +24,11 @@ const hash = async (value) =>
     .map((n) => n.toString(16).padStart(2, "0"))
     .join("");
 const token = () => crypto.randomUUID() + crypto.randomUUID();
+// MAIL_FROM_NAME, when set, is the display name on every draft this mailbox sends.
+const sender = (env) =>
+  env.MAIL_FROM_NAME
+    ? { email: env.MAIL_ADDRESS, name: env.MAIL_FROM_NAME }
+    : env.MAIL_ADDRESS;
 
 export function initializeApi(sql) {
   for (const statement of [
@@ -368,7 +373,7 @@ async function dispatch(box, request) {
           ? { "In-Reply-To": original, References: original }
           : {};
       return sendOnce(box, id, actor.id, old.uid, () =>
-        env.OUTBOUND.send({ from: env.MAIL_ADDRESS, ...content, headers }),
+        env.OUTBOUND.send({ from: sender(env), ...content, headers }),
       );
     }
   }

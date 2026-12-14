@@ -23,13 +23,14 @@ def main():
     cli.add_argument("--address",required=True)
     cli.add_argument("--catch-all",action="store_true",help="every address on the domain is an alias: the zone's catch-all rule is pointed at this mailbox, replacing whatever it did")
     cli.add_argument("--apply",action="store_true")
+    cli.add_argument("--from-name",help="Display name on sent drafts; repeat it on every redeploy")
     cli.add_argument("--profile",type=Path,default=Path.home()/".config/bboxy-mail/profile.json")
     args=cli.parse_args()
     address=args.address.lower()
     if not all(re.fullmatch("[0-9a-f]{32}",v) for v in (args.account,args.zone)) or not re.fullmatch(r"[a-z0-9._+-]+@[a-z0-9.-]+\.[a-z]{2,}",address):
         raise SystemExit("Provide a valid mailbox address and 32-character account and zone IDs.")
     name="bboxy-mail-"+hashlib.sha256(address.encode()).hexdigest()[:12]
-    plan={"account":args.account,"zone":args.zone,"address":address,"worker":name,"scope":"one exact routing rule, Worker and owner profile"+(", and the zone's catch-all rule" if args.catch_all else ""),"profile":str(args.profile)}
+    plan={"account":args.account,"zone":args.zone,"address":address,"from_name":args.from_name,"worker":name,"scope":"one exact routing rule, Worker and owner profile"+(", and the zone's catch-all rule" if args.catch_all else ""),"profile":str(args.profile)}
     if not args.apply:
         print(json.dumps(plan));return
     def api(path,payload=None,method=None):
@@ -76,7 +77,8 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         credentials=Path(tmp)/"secrets.json"
         credentials.write_text(json.dumps({"MAIL_OWNER_TOKEN":profile["token"]}))
-        subprocess.run([ROOT/"node_modules/.bin/wrangler","deploy","--name",name,"--var",f"MAIL_ADDRESS:{address}",*(["--var","MAIL_CATCH_ALL:1"] if args.catch_all else []),"--secrets-file",credentials],cwd=ROOT,env=env,check=True)
+        names=["--var",f"MAIL_FROM_NAME:{args.from_name}"] if args.from_name else []
+        subprocess.run([ROOT/"node_modules/.bin/wrangler","deploy","--name",name,"--var",f"MAIL_ADDRESS:{address}",*(["--var","MAIL_CATCH_ALL:1"] if args.catch_all else []),*names,"--secrets-file",credentials],cwd=ROOT,env=env,check=True)
     # Confirm the deployed identity before connecting the mail route.
     req=urllib.request.Request(origin+"/v1/info",headers={"Authorization":"Bearer "+profile["token"],"User-Agent":"bboxy-mail-onboard"})  # workers.dev refuses urllib's default agent (403, error 1010)
     with urllib.request.urlopen(req,timeout=30) as res:identity=json.load(res)
