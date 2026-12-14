@@ -19,7 +19,16 @@ One address maps to one Durable Object. There is no public mail-server port, web
 
 ## Install the desktop client
 
-On Apple Silicon, use the v0.2.0 signed installer from a trusted checkout. It downloads the binary, verifies the pinned publisher signature and installs it under `~/.local/bin`. Python 3 and GnuPG are required. The installer and its detached signature are also release assets. The publisher fingerprint is `9B07E849480C68328CA20684844ECC0587DE7AB0`. [Signed release](https://github.com/bboxy450/bboxy450-mail-worker/releases/tag/v0.2.0)
+Singularity bundles `bboxy-mail` inside the app, so its mail tools work once a mailbox is connected (next section). Elsewhere, install the client first: the `mail_*` tools and the Mail pane call it and fail until it is present.
+
+On Apple Silicon, use the v0.2.1 signed installer. It downloads the binary, checks its SHA-256 against the digest pinned in the released `install.py`, and installs it under `~/.local/bin`. Only Python 3 is required. When GnuPG is present it also verifies the pinned publisher signature; `--with-term` requires GnuPG. The installer and its detached signature are release assets. The publisher fingerprint is `9B07E849480C68328CA20684844ECC0587DE7AB0`. [Signed release](https://github.com/bboxy450/bboxy450-mail-worker/releases/tag/v0.2.1)
+
+```sh
+curl -fsSLO https://github.com/bboxy450/bboxy450-mail-worker/releases/download/v0.2.1/install.py
+python3 install.py
+```
+
+From a trusted checkout the same script verifies with GnuPG:
 
 ```sh
 python3 scripts/install.py --plan --with-term
@@ -47,6 +56,12 @@ bboxy-mail install-swarm /path/to/swarm --actor frontdesk --destination channels
 ```
 
 This provisions a dedicated receptionist credential, installs the workspace job, and registers **receptionist** as a worker-class role and **mail** as a bboxy-term launcher entry. Repeating setup reuses the same credential. An owner can also give someone a separately provisioned receptionist token to run setup. The Mail launcher reads the user's default profile. For another mailbox use `BBOXY_MAIL_CONFIG` or `bboxy-mail --config PATH pane`.
+
+To add only the **Mail** launcher, without a swarm or receptionist:
+
+```sh
+bboxy-mail install-launcher
+```
 
 Launch a bboxy450-harness Codex seat with the **receptionist** role in this swarm. Its Oracle can use this standing brief:
 

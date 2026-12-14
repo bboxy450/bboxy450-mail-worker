@@ -145,6 +145,12 @@ enum Command {
         #[arg(long)]
         once: bool,
     },
+    /// Add the Mail launcher to the bboxy sidebar. Needs no credential: the pane
+    /// opens with whatever profile is paired.
+    InstallLauncher {
+        #[arg(long)]
+        term_config: Option<PathBuf>,
+    },
     /// Install the receptionist job, wake program and routing rules into a swarm workspace.
     InstallSwarm {
         workspace: PathBuf,
@@ -192,6 +198,10 @@ fn run() -> Result<()> {
         print(json!({"mailboxes": Profiles::from_environment()?.list()?}));
         return Ok(());
     }
+    if let Command::InstallLauncher { term_config } = &args.command {
+        print(install_launcher(&term_path(term_config.clone())?)?);
+        return Ok(());
+    }
     let path = match args.config {
         Some(path) => path,
         None => Profiles::from_environment()?.path(args.mailbox.as_deref().unwrap_or("default"))?,
@@ -203,12 +213,7 @@ fn run() -> Result<()> {
         actor,
     } = &args.command
     {
-        let term = term_config
-            .clone()
-            .or_else(|| {
-                env::var_os("HOME").map(|p| PathBuf::from(p).join(".config/bboxy/config.toml"))
-            })
-            .context("set --term-config")?;
+        let term = term_path(term_config.clone())?;
         let paired = Pairing::load(&path)?;
         let client = Client::new(paired.clone())?;
         let identity = client.get("/info")?;
@@ -309,7 +314,7 @@ fn run() -> Result<()> {
             return Ok(())
         }
         Command::Pane{once}=>{pane::show(c,once)?;return Ok(())}
-        Command::InstallSwarm{..}|Command::List=>unreachable!(),
+        Command::InstallSwarm{..}|Command::InstallLauncher{..}|Command::List=>unreachable!(),
     };
     print(result);
     Ok(())
@@ -365,6 +370,51 @@ fn grant_profile(
     Ok(())
 }
 
+fn term_path(explicit: Option<PathBuf>) -> Result<PathBuf> {
+    explicit
+        .or_else(|| env::var_os("HOME").map(|p| PathBuf::from(p).join(".config/bboxy/config.toml")))
+        .context("set --term-config")
+}
+
+/// `[harnesses.mail]`: the sidebar's Mail entry runs this binary's pane.
+fn launcher(doc: &mut toml_edit::DocumentMut) -> Result<()> {
+    let exe = env::current_exe()?;
+    let exe = exe.to_str().context("non-UTF8 binary path")?;
+    if let Some(pane) = doc.get("harnesses").and_then(|r| r.get("mail")) {
+        ensure!(
+            pane.get("command").and_then(|p| p.as_str()) == Some(exe),
+            "existing mail launcher differs"
+        );
+    }
+    doc["harnesses"]["mail"]["command"] = toml_edit::value(exe);
+    doc["harnesses"]["mail"]["arguments"] =
+        toml_edit::value(["pane"].into_iter().collect::<toml_edit::Array>());
+    doc["harnesses"]["mail"]["role"] = toml_edit::value("shell");
+    Ok(())
+}
+
+fn install_launcher(term: &Path) -> Result<Value> {
+    let existing = match std::fs::read_to_string(term) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e.into()),
+    };
+    let mut doc: toml_edit::DocumentMut = existing.parse()?;
+    launcher(&mut doc)?;
+    let parent = term.parent().context("settings path")?;
+    std::fs::create_dir_all(parent)?;
+    if doc.to_string() != existing {
+        let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+        staged.write_all(doc.to_string().as_bytes())?;
+        ensure!(
+            std::fs::read_to_string(term).unwrap_or_default() == existing,
+            "bboxy settings changed, retry"
+        );
+        staged.persist(term)?;
+    }
+    Ok(json!({"launcher": "mail", "config": term}))
+}
+
 fn install(root: &Path, destinations: &[String], config: &Path, term: &Path) -> Result<Value> {
     let client = Client::new(Pairing::load(config)?)?;
     let info = client.get("/info")?;
@@ -414,18 +464,7 @@ fn install(root: &Path, destinations: &[String], config: &Path, term: &Path) -> 
     doc["roles"]["receptionist"]["class"] = toml_edit::value("worker");
     doc["roles"]["receptionist"]["prompt"] = toml_edit::value(prompt);
     doc["roles"]["receptionist"]["mark"] = toml_edit::value("♟");
-    let exe = env::current_exe()?;
-    let exe = exe.to_str().context("non-UTF8 binary path")?;
-    if let Some(pane) = doc.get("harnesses").and_then(|r| r.get("mail")) {
-        ensure!(
-            pane.get("command").and_then(|p| p.as_str()) == Some(exe),
-            "existing mail launcher differs"
-        );
-    }
-    doc["harnesses"]["mail"]["command"] = toml_edit::value(exe);
-    doc["harnesses"]["mail"]["arguments"] =
-        toml_edit::value(["pane"].into_iter().collect::<toml_edit::Array>());
-    doc["harnesses"]["mail"]["role"] = toml_edit::value("shell");
+    launcher(&mut doc)?;
     for harness in ["codex", "bboxy450-harness"] {
         if let Some(roles) = doc
             .get_mut("harnesses")
